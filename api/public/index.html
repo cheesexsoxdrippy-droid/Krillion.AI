@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>KRILLION AI</title>
+<style>
+:root{--bg:#000;--fg:#fff;--mut:#8b8b9a;--pur:#9d4dff;--cy:#22d3ee;--card:#0c0c14;--line:#1e1e2e;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html{color-scheme:dark;scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;min-height:100vh;
+background-image:radial-gradient(60% 40% at 50% 0%,rgba(157,77,255,.18),transparent 70%),radial-gradient(40% 30% at 85% 10%,rgba(34,211,238,.08),transparent 70%)}
+main{max-width:760px;margin:0 auto;padding:48px 20px 64px}
+.logo{font-size:clamp(40px,10vw,76px);font-weight:800;letter-spacing:.06em;text-align:center;margin:20px 0 4px;
+background:linear-gradient(90deg,#fff 20%,var(--pur) 60%,var(--cy));-webkit-background-clip:text;background-clip:text;color:transparent}
+.logo small{font-weight:600;font-size:.35em;letter-spacing:.3em;margin-left:.3em}
+.sub{text-align:center;color:var(--mut);margin:0 0 32px;font-size:17px}
+.box{display:flex;gap:10px;flex-direction:column}
+textarea{width:100%;min-height:96px;resize:vertical;background:var(--card);border:1px solid var(--line);border-radius:14px;color:var(--fg);
+font:inherit;font-size:18px;padding:16px;outline:none;transition:border-color .2s,box-shadow .2s}
+textarea:focus{border-color:var(--pur);box-shadow:0 0 0 3px rgba(157,77,255,.25)}
+button{font:inherit;cursor:pointer;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--fg);padding:11px 18px;transition:transform .15s,border-color .2s}
+button:hover{border-color:var(--cy)}button:active{transform:scale(.98)}
+.go{background:linear-gradient(90deg,var(--pur),#6d3df0);border:0;font-weight:700;font-size:18px;letter-spacing:.12em;padding:16px;box-shadow:0 8px 30px rgba(157,77,255,.35)}
+.go:disabled{opacity:.6;cursor:wait}
+.scan{height:3px;margin:22px 0 0;border-radius:3px;background:var(--line);overflow:hidden;display:none}
+.scan.on{display:block}
+.scan i{display:block;height:100%;width:35%;background:linear-gradient(90deg,transparent,var(--cy),var(--pur),transparent);animation:sc 1.1s linear infinite}
+@keyframes sc{from{transform:translateX(-100%)}to{transform:translateX(300%)}}
+.status{color:var(--cy);font-size:13px;letter-spacing:.2em;text-transform:uppercase;text-align:center;margin-top:10px;min-height:18px}
+#out{margin-top:26px;display:none;animation:in .4s ease}
+@keyframes in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.sec{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px 20px;margin-bottom:12px}
+.lbl{font-size:11px;letter-spacing:.25em;color:var(--pur);font-weight:700;margin-bottom:8px;text-transform:uppercase}
+.pick{border-color:rgba(157,77,255,.6);box-shadow:0 0 40px rgba(157,77,255,.15)}
+.pick .ans{font-size:22px;font-weight:700;line-height:1.35}
+p{margin:0;line-height:1.55;color:#d8d8e4}
+.q{color:var(--mut);font-style:italic}
+.score{display:flex;align-items:center;gap:16px}
+.num{font-size:40px;font-weight:800;color:var(--cy);min-width:110px}.num span{font-size:18px;color:var(--mut)}
+.bar{flex:1;height:10px;background:var(--line);border-radius:10px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--pur),var(--cy));transition:width 1s cubic-bezier(.2,.8,.2,1)}
+.mode{display:inline-block;font-size:11px;letter-spacing:.2em;color:var(--cy);border:1px solid rgba(34,211,238,.4);border-radius:20px;padding:3px 10px;margin-bottom:12px}
+.src a{display:block;color:var(--cy);text-decoration:none;padding:5px 0;word-break:break-word}
+.src a:hover{text-decoration:underline}
+.note{font-size:12px;color:var(--mut);margin-top:8px}
+.acts{display:flex;gap:10px;flex-wrap:wrap}
+.err{color:#ff7a90;text-align:center;margin-top:16px}
+</style>
+</head>
+<body>
+<main>
+  <h1 class="logo">KRILLION<small>AI</small></h1>
+  <p class="sub">Discover what nobody thinks to search for.</p>
+  <div class="box">
+    <textarea id="q" placeholder="Ask anything…" autofocus></textarea>
+    <button class="go" id="go">SEARCH</button>
+  </div>
+  <div class="scan" id="scan"><i></i></div>
+  <div class="status" id="st"></div>
+  <div class="err" id="err"></div>
+  <section id="out">
+    <div class="sec"><div class="lbl">The Question</div><p class="q" id="oq"></p></div>
+    <div class="sec pick"><span class="mode" id="mode"></span><div class="lbl">🏆 The Krillion Pick</div><div class="ans" id="pick"></div></div>
+    <div class="sec"><div class="lbl">Why It’s So Niche</div><p id="why"></p></div>
+    <div class="sec"><div class="lbl">Obscurity Score</div><div class="score"><div class="num"><b id="n">0</b><span>/100</span></div><div class="bar"><i id="b"></i></div></div></div>
+    <div class="sec"><div class="lbl">Rare Fact</div><p id="rare"></p></div>
+    <div class="sec src"><div class="lbl">Sources &amp; Verification</div><div id="src"></div>
+      <div class="note" id="conf"></div></div>
+    <div class="acts"><button id="copy">Copy answer</button><button id="again">New discovery</button></div>
+  </section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+
+let last="",busy=false;
+const steps=["Scanning obscure archives","Ranking candidates","Eliminating the obvious","Verifying"];
+function link(base,q){return base+encodeURIComponent(q)}
+async function run(){
+  const q=$("q").value.trim(); if(!q||busy) return;
+  busy=true;$("go").disabled=true;$("err").textContent="";$("out").style.display="none";$("scan").classList.add("on");
+  let i=0;$("st").textContent=steps[0];const t=setInterval(()=>{i=(i+1)%steps.length;$("st").textContent=steps[i]},900);
+  try{
+    const resp=await fetch("/api/ask",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({question:q})});
+    const r=await resp.json();
+    if(!resp.ok) throw {code:resp.status===429?"rate_limited":"err",message:r.error||"server error"};
+    let txt=(r.text||"").replace(/```json|```/g,"").trim();
+    const s=txt.indexOf("{"),e=txt.lastIndexOf("}");
+    const d=JSON.parse(txt.slice(s,e+1));
+    render(q,d);
+  }catch(x){
+    $("err").textContent=(x&&x.code==="rate_limited")?"Too many requests — try again shortly.":"Discovery failed: "+((x&&x.message)||"unexpected response")+". Try again.";
+  }finally{clearInterval(t);$("scan").classList.remove("on");$("st").textContent="";busy=false;$("go").disabled=false}
+}
+function render(q,d){
+  last=`Q: ${q}\nKRILLION PICK: ${d.pick}\nWhy: ${d.why}\nObscurity: ${d.score}/100\nRare fact: ${d.rare}`;
+  $("oq").textContent=q;$("mode").textContent=(d.mode||"FACT").toUpperCase()+" MODE";
+  $("pick").textContent=d.pick||"";$("why").textContent=d.why||"";$("rare").textContent=d.rare||"";
+  const sc=Math.max(0,Math.min(100,parseInt(d.score)||0));
+  $("out").style.display="block";$("b").style.width="0";$("n").textContent="0";
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{$("b").style.width=sc+"%"}));
+  let c=0;const iv=setInterval(()=>{c=Math.min(sc,c+Math.ceil(sc/30));$("n").textContent=c;if(c>=sc)clearInterval(iv)},25);
+  const box=$("src");box.textContent="";
+  (d.sources||[]).slice(0,3).forEach(s=>{
+    const a=document.createElement("a");a.href=link("https://www.google.com/search?q=",(s.label||"")+" "+(s.query||""));
+    a.target="_blank";a.rel="noopener";a.textContent="🔎 "+(s.label||s.query);box.appendChild(a)});
+  const a=document.createElement("a");a.href=link("https://en.wikipedia.org/w/index.php?search=",(d.sources&&d.sources[0]&&d.sources[0].query)||q);
+  a.target="_blank";a.rel="noopener";a.textContent="🔎 Cross-check on Wikipedia";box.appendChild(a);
+  $("conf").textContent="Answered from the AI model’s own knowledge, without live web research. Model confidence: "+(d.confidence||"unknown")+". Source links are searches to help you verify — please check before relying on the claim.";
+  $("out").scrollIntoView({behavior:"smooth",block:"start"});
+}
+$("go").onclick=run;
+$("q").addEventListener("keydown",e=>{if(e.key==="Enter"&&(e.metaKey||e.ctrlKey))run()});
+$("copy").onclick=async()=>{try{await navigator.clipboard.writeText(last);$("copy").textContent="Copied ✓"}catch(e){$("copy").textContent="Copy failed"}setTimeout(()=>$("copy").textContent="Copy answer",1500)};
+$("again").onclick=()=>{$("out").style.display="none";$("q").value="";$("q").focus();window.scrollTo({top:0,behavior:"smooth"})};
+</script>
+</body>
+</html>
