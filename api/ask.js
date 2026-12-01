@@ -34,7 +34,49 @@ module.exports = async (req, res) => {
         model: MODEL,
         temperature: 0.7,
         max_tokens: 600,
-        response_format: { type: "json_object" },
+    response_format: {
+  type: "json_schema",
+  json_schema: {
+    name: "krillion_response",
+    strict: true,
+    schema: {
+      type: "object",
+      properties: {
+        mode: { type: "string" },
+        pick: { type: "string" },
+        why: { type: "string" },
+        score: { type: "integer" },
+        rare: { type: "string" },
+        confidence: {
+          type: "string",
+          enum: ["high", "medium", "low"]
+        },
+        sources: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              label: { type: "string" },
+              query: { type: "string" }
+            },
+            required: ["label", "query"],
+            additionalProperties: false
+          }
+        }
+      },
+      required: [
+        "mode",
+        "pick",
+        "why",
+        "score",
+        "rare",
+        "confidence",
+        "sources"
+      ],
+      additionalProperties: false
+    }
+  }
+},
         messages: [{ role: "system", content: SYS }, { role: "user", content: "QUESTION: " + q }]
       })
     });
