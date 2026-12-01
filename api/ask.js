@@ -38,9 +38,28 @@ module.exports = async (req, res) => {
         messages: [{ role: "system", content: SYS }, { role: "user", content: "QUESTION: " + q }]
       })
     });
-    const data = await r.json();
-    if (!r.ok) return res.status(502).json({ error: (data.error && data.error.message) || "Groq error." });
-    return res.status(200).json({ text: data.choices[0].message.content });
+  const data = await r.json();
+
+if (!r.ok) {
+  return res.status(502).json({
+    error: (data.error && data.error.message) || "Groq error."
+  });
+}
+
+const content = data.choices?.[0]?.message?.content;
+
+if (!content) {
+  return res.status(502).json({ error: "Groq returned an empty response." });
+}
+
+try {
+  const parsed = JSON.parse(content);
+  return res.status(200).json({ text: JSON.stringify(parsed) });
+} catch {
+  return res.status(502).json({
+    error: "Groq returned invalid JSON. Please try again."
+  });
+}
   } catch (e) {
     return res.status(502).json({ error: "Could not reach Groq." });
   }
