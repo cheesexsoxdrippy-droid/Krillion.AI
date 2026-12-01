@@ -7,33 +7,30 @@ You are KRILLION AI, an obscurity-ranking discovery engine.
 
 Find ONE highly niche, specific, unexpected answer relevant to the question.
 
-PHILOSOPHY:
-The obvious is forbidden. The obscure is everything.
-
-RULES:
+Rules:
 - Never invent facts, names, dates, numbers or sources.
 - Accuracy is more important than obscurity.
-- Obscurity is not randomness.
-- If uncertain, choose a less obscure but accurate answer.
+- Choose one discovery only.
 - Score obscurity from 0 to 100.
-- The score measures obscurity, not confidence.
-- Return exactly one discovery.
-- Pick: 1-3 sentences.
-- Why: 1-3 sentences.
-- Sources: up to 3 real sources.
+- Pick must contain 1-3 sentences.
+- Why must contain 1-3 sentences.
+- Sources may contain up to 3 real sources.
 - If unsure of sources, return an empty array.
 
-Choose exactly one mode:
+Allowed modes:
 HISTORY, SCIENCE, GEOGRAPHY, CULTURE,
 OBJECT, PEOPLE, FACT, EXTREME NICHE.
 
-Confidence must be high, medium or low.
+Allowed confidence:
+high, medium, low.
 
-Return ONLY valid JSON with exactly these keys:
+Return ONLY a valid JSON object.
+No markdown or text outside JSON.
+
+Required keys:
 mode, pick, why, score, rare, confidence, sources.
 
 Each source must contain label and query.
-No markdown or text outside JSON.
 `;
 
 const validModes = [
@@ -43,22 +40,22 @@ const validModes = [
 
 const validConfidence = ["high", "medium", "low"];
 
-function validate(parsed) {
+function validate(p) {
   return (
-    parsed &&
-    validModes.includes(parsed.mode) &&
-    typeof parsed.pick === "string" &&
-    parsed.pick.length > 0 &&
-    typeof parsed.why === "string" &&
-    parsed.why.length > 0 &&
-    Number.isInteger(parsed.score) &&
-    parsed.score >= 0 &&
-    parsed.score <= 100 &&
-    typeof parsed.rare === "string" &&
-    validConfidence.includes(parsed.confidence) &&
-    Array.isArray(parsed.sources) &&
-    parsed.sources.length <= 3 &&
-    parsed.sources.every(s =>
+    p &&
+    validModes.includes(p.mode) &&
+    typeof p.pick === "string" &&
+    p.pick.length > 0 &&
+    typeof p.why === "string" &&
+    p.why.length > 0 &&
+    Number.isInteger(p.score) &&
+    p.score >= 0 &&
+    p.score <= 100 &&
+    typeof p.rare === "string" &&
+    validConfidence.includes(p.confidence) &&
+    Array.isArray(p.sources) &&
+    p.sources.length <= 3 &&
+    p.sources.every(s =>
       s &&
       typeof s.label === "string" &&
       typeof s.query === "string"
@@ -66,7 +63,6 @@ function validate(parsed) {
   );
 }
 
-// Simple in-memory rate limit
 const hits = new Map();
 
 function limited(ip) {
@@ -103,7 +99,7 @@ module.exports = async (req, res) => {
 
   if (limited(ip)) {
     return res.status(429).json({
-      error: "Too many requests. Slow down."
+      error: "Too many requests."
     });
   }
 
@@ -127,7 +123,7 @@ module.exports = async (req, res) => {
     });
   }
 
-  let lastError = "Unknown Groq error.";
+  let lastError = null;
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     try {
@@ -154,7 +150,7 @@ module.exports = async (req, res) => {
               {
                 role: "user",
                 content:
-                  "Answer this question with one obscure discovery: " + q
+                  "Answer with one obscure discovery: " + q
               }
             ]
           })
@@ -164,10 +160,11 @@ module.exports = async (req, res) => {
       const data = await r.json();
 
       if (!r.ok) {
-        lastError =
-          data.error?.message || "Groq API error.";
+        lastError = {
+          status: r.status,
+          groq_error: data.error || data
+        };
 
-        // Retry temporary errors, but not authentication errors
         if ([400, 401, 403, 404].includes(r.status)) {
           break;
         }
@@ -179,7 +176,10 @@ module.exports = async (req, res) => {
         data.choices?.[0]?.message?.content;
 
       if (!content) {
-        lastError = "Groq returned an empty response.";
+        lastError = {
+          error: "Empty response",
+          finish_reason: data.choices?.[0]?.finish_reason
+        };
         continue;
       }
 
@@ -188,12 +188,18 @@ module.exports = async (req, res) => {
       try {
         parsed = JSON.parse(content);
       } catch {
-        lastError = "Groq returned invalid JSON.";
+        lastError = {
+          error: "Invalid JSON from Groq",
+          failed_generation: content
+        };
         continue;
       }
 
       if (!validate(parsed)) {
-        lastError = "Groq returned an invalid Krillion response.";
+        lastError = {
+          error: "Invalid Krillion response structure",
+          failed_generation: content
+        };
         continue;
       }
 
@@ -203,12 +209,14 @@ module.exports = async (req, res) => {
       });
 
     } catch (error) {
-      lastError = error.message || "Network error.";
+      lastError = {
+        error: error.message || "Network error"
+      };
     }
   }
 
   return res.status(502).json({
     error: "Discovery failed after " + MAX_ATTEMPTS + " attempts.",
-    details: lastError
+    debug: lastError
   });
 };
