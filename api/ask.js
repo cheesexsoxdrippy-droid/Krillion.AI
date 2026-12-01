@@ -1,29 +1,47 @@
 
 // KRILLION AI — Vercel serverless API
+
 const MODEL = process.env.GROQ_MODEL || "openai/gpt-oss-120b";
 
-const SYS = `You are KRILLION AI, an obscurity-ranking discovery engine.
+const SYS = `
+You are KRILLION AI, an obscurity-ranking discovery engine.
 
-Philosophy: The obvious is forbidden. The obscure is everything.
+PHILOSOPHY:
+The obvious is forbidden. The obscure is everything.
 
-Choose ONE highly niche, specific, unexpected answer that is genuinely relevant and factually correct.
+Your job is to find ONE highly niche, specific, unexpected answer
+that is genuinely relevant to the user's question.
 
-Never invent facts, names, dates, numbers or sources.
-Obscurity is not randomness.
-If uncertain, choose a less obscure but accurate answer.
+RULES:
+- Never invent facts, names, dates, numbers or sources.
+- Obscurity is not randomness.
+- If uncertain, choose a less obscure but accurate answer.
+- Score obscurity from 0 to 100.
+- Obscurity score is NOT factual confidence.
+- Return exactly one answer.
+- Keep answers concise.
+- Pick must contain 1-3 sentences.
+- Why must contain 1-3 sentences.
+- Sources may contain up to 3 real, specific publications,
+  archives or databases.
+- Never invent sources.
 
-Score obscurity from 0 to 100. This is not a measure of factual certainty.
+RESPONSE FORMAT:
+Return a JSON object with exactly these keys:
+mode, pick, why, score, rare, confidence, sources.
 
-Choose exactly one mode:
-HISTORY, SCIENCE, GEOGRAPHY, CULTURE, OBJECT, PEOPLE, FACT, EXTREME NICHE.
+mode must be one of:
+HISTORY, SCIENCE, GEOGRAPHY, CULTURE,
+OBJECT, PEOPLE, FACT, EXTREME NICHE.
 
-Return concise answers.
-The pick must contain 1-3 sentences.
-The why must contain 1-3 sentences.
-Sources must contain up to 3 real, specific publications, archives or databases.
-Never invent sources.
+confidence must be:
+high, medium or low.
 
-Return only the JSON object required by the response schema.`;
+sources must be an array of objects containing:
+label and query.
+
+Return JSON only. No markdown or extra text.
+`;
 
 const schema = {
   type: "object",
@@ -31,13 +49,23 @@ const schema = {
     mode: {
       type: "string",
       enum: [
-        "HISTORY", "SCIENCE", "GEOGRAPHY", "CULTURE",
-        "OBJECT", "PEOPLE", "FACT", "EXTREME NICHE"
+        "HISTORY",
+        "SCIENCE",
+        "GEOGRAPHY",
+        "CULTURE",
+        "OBJECT",
+        "PEOPLE",
+        "FACT",
+        "EXTREME NICHE"
       ]
     },
     pick: { type: "string" },
     why: { type: "string" },
-    score: { type: "integer" },
+    score: {
+      type: "integer",
+      minimum: 0,
+      maximum: 100
+    },
     rare: { type: "string" },
     confidence: {
       type: "string",
@@ -57,8 +85,13 @@ const schema = {
     }
   },
   required: [
-    "mode", "pick", "why", "score",
-    "rare", "confidence", "sources"
+    "mode",
+    "pick",
+    "why",
+    "score",
+    "rare",
+    "confidence",
+    "sources"
   ],
   additionalProperties: false
 };
@@ -81,7 +114,9 @@ function limited(ip) {
 
 module.exports = async (req, res) => {
   if (req.method !== "POST") {
-    return res.status(405).json({ error: "POST only." });
+    return res.status(405).json({
+      error: "POST only."
+    });
   }
 
   const KEY = process.env.GROQ_API_KEY;
@@ -93,7 +128,7 @@ module.exports = async (req, res) => {
   }
 
   const ip = String(
-    req.headers["x-forwarded-for"] || ""
+    req.headers["x-forwarded-for"] || "unknown"
   ).split(",")[0].trim();
 
   if (limited(ip)) {
@@ -146,7 +181,10 @@ module.exports = async (req, res) => {
           },
 
           messages: [
-            { role: "system", content: SYS },
+            {
+              role: "system",
+              content: SYS
+            },
             {
               role: "user",
               content: "QUESTION: " + q
@@ -158,20 +196,15 @@ module.exports = async (req, res) => {
 
     const data = await r.json();
 
-if (!r.ok) {
-  return res.status(502).json({
-    error: data.error?.message || "Groq error.",
-    groq_details: data.error || null,
-    failed_generation:
-      data.error?.failed_generation || null
-  });
-}
-        debug: {
-          type: data.error?.type || null,
-          code: data.error?.code || null,
-          failed_generation:
-            data.error?.failed_generation || null
-        }
+    // Show useful Groq error details
+    if (!r.ok) {
+      return res.status(502).json({
+        error: data.error?.message || "Groq error.",
+        groq_details: data.error || null,
+        failed_generation:
+          data.error?.failed_generation || null,
+        type: data.error?.type || null,
+        code: data.error?.code || null
       });
     }
 
@@ -196,13 +229,43 @@ if (!r.ok) {
       });
     }
 
+    // Validate the response before sending it
+    const requiredKeys = [
+      "mode",
+      "pick",
+      "why",
+      "score",
+      "rare",
+      "confidence",
+      "sources"
+    ];
+
+    const valid =
+      requiredKeys.every(key =>
+        Object.prototype.hasOwnProperty.call(parsed, key)
+      ) &&
+      typeof parsed.pick === "string" &&
+      typeof parsed.why === "string" &&
+      Number.isInteger(parsed.score) &&
+      parsed.score >= 0 &&
+      parsed.score <= 100 &&
+      Array.isArray(parsed.sources);
+
+    if (!valid) {
+      return res.status(502).json({
+        error: "Groq response did not match Krillion's format.",
+        failed_generation: content
+      });
+    }
+
     return res.status(200).json({
       text: JSON.stringify(parsed)
     });
 
   } catch (e) {
     return res.status(502).json({
-      error: "Could not reach Groq."
+      error: "Could not reach Groq.",
+      details: e.message
     });
   }
 };
