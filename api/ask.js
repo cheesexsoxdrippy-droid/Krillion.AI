@@ -158,9 +158,14 @@ module.exports = async (req, res) => {
 
     const data = await r.json();
 
-    if (!r.ok) {
-      return res.status(502).json({
-        error: data.error?.message || "Groq error.",
+if (!r.ok) {
+  return res.status(502).json({
+    error: data.error?.message || "Groq error.",
+    groq_details: data.error || null,
+    failed_generation:
+      data.error?.failed_generation || null
+  });
+}
         debug: {
           type: data.error?.type || null,
           code: data.error?.code || null,
