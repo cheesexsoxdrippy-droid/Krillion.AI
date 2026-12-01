@@ -5,49 +5,117 @@ const MAX_ATTEMPTS = 3;
 const SYS = `
 You are KRILLION AI, an obscurity-ranking discovery engine.
 
-Find ONE highly niche, specific, unexpected answer relevant to the question.
+Find ONE highly niche, specific, unexpected answer relevant to the user's question.
 
-Rules:
+PHILOSOPHY:
+The obvious is forbidden. The obscure is everything.
+
+RULES:
 - Never invent facts, names, dates, numbers or sources.
 - Accuracy is more important than obscurity.
-- Choose one discovery only.
+- Obscurity is not randomness.
+- If uncertain, choose a less obscure but accurate answer.
 - Score obscurity from 0 to 100.
-- Pick must contain 1-3 sentences.
-- Why must contain 1-3 sentences.
-- Sources may contain up to 3 real sources.
-- If unsure of sources, return an empty array.
+- The score measures obscurity, NOT confidence.
+- Return exactly one discovery.
+- Pick: 1-3 sentences.
+- Why: 1-3 sentences.
+- Sources: up to 3 real, specific sources.
+- If unsure about sources, return an empty array.
 
-Allowed modes:
+Choose exactly one mode:
 HISTORY, SCIENCE, GEOGRAPHY, CULTURE,
 OBJECT, PEOPLE, FACT, EXTREME NICHE.
 
-Allowed confidence:
-high, medium, low.
+Confidence must be high, medium or low.
 
-Return ONLY a valid JSON object.
-No markdown or text outside JSON.
-
-Required keys:
+Return ONLY a JSON object with these exact keys:
 mode, pick, why, score, rare, confidence, sources.
 
-Each source must contain label and query.
+Each source must contain:
+label, query.
+
+Do not use markdown or code fences.
 `;
 
 const validModes = [
-  "HISTORY", "SCIENCE", "GEOGRAPHY", "CULTURE",
-  "OBJECT", "PEOPLE", "FACT", "EXTREME NICHE"
+  "HISTORY",
+  "SCIENCE",
+  "GEOGRAPHY",
+  "CULTURE",
+  "OBJECT",
+  "PEOPLE",
+  "FACT",
+  "EXTREME NICHE"
 ];
 
 const validConfidence = ["high", "medium", "low"];
+
+function extractJSON(text) {
+  if (!text || typeof text !== "string") return null;
+
+  // Remove possible markdown code fences
+  let cleaned = text
+    .replace(/```json/gi, "")
+    .replace(/```/g, "")
+    .trim();
+
+  // Try parsing the complete response
+  try {
+    return JSON.parse(cleaned);
+  } catch {}
+
+  // Find the first complete JSON object
+  const start = cleaned.indexOf("{");
+
+  if (start === -1) return null;
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let i = start; i < cleaned.length; i++) {
+    const char = cleaned[i];
+
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (char === "\\") {
+        escaped = true;
+      } else if (char === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (char === '"') {
+      inString = true;
+    } else if (char === "{") {
+      depth++;
+    } else if (char === "}") {
+      depth--;
+
+      if (depth === 0) {
+        try {
+          return JSON.parse(cleaned.slice(start, i + 1));
+        } catch {
+          return null;
+        }
+      }
+    }
+  }
+
+  return null;
+}
 
 function validate(p) {
   return (
     p &&
     validModes.includes(p.mode) &&
     typeof p.pick === "string" &&
-    p.pick.length > 0 &&
+    p.pick.trim().length > 0 &&
     typeof p.why === "string" &&
-    p.why.length > 0 &&
+    p.why.trim().length > 0 &&
     Number.isInteger(p.score) &&
     p.score >= 0 &&
     p.score <= 100 &&
@@ -63,6 +131,7 @@ function validate(p) {
   );
 }
 
+// Basic in-memory rate limiting
 const hits = new Map();
 
 function limited(ip) {
@@ -99,7 +168,7 @@ module.exports = async (req, res) => {
 
   if (limited(ip)) {
     return res.status(429).json({
-      error: "Too many requests."
+      error: "Too many requests. Slow down."
     });
   }
 
@@ -137,11 +206,8 @@ module.exports = async (req, res) => {
           },
           body: JSON.stringify({
             model: MODEL,
-            temperature: 0.7,
+            temperature: 0.5,
             max_tokens: 1200,
-            response_format: {
-              type: "json_object"
-            },
             messages: [
               {
                 role: "system",
@@ -150,7 +216,8 @@ module.exports = async (req, res) => {
               {
                 role: "user",
                 content:
-                  "Answer with one obscure discovery: " + q
+                  "Find one obscure discovery for this question: " + q +
+                  "\nReturn only the required JSON object."
               }
             ]
           })
@@ -162,9 +229,10 @@ module.exports = async (req, res) => {
       if (!r.ok) {
         lastError = {
           status: r.status,
-          groq_error: data.error || data
+          details: data.error || data
         };
 
+        // These errors will not be fixed by retrying
         if ([400, 401, 403, 404].includes(r.status)) {
           break;
         }
@@ -177,28 +245,27 @@ module.exports = async (req, res) => {
 
       if (!content) {
         lastError = {
-          error: "Empty response",
-          finish_reason: data.choices?.[0]?.finish_reason
+          error: "Groq returned an empty response.",
+          finish_reason:
+            data.choices?.[0]?.finish_reason || null
         };
         continue;
       }
 
-      let parsed;
+      const parsed = extractJSON(content);
 
-      try {
-        parsed = JSON.parse(content);
-      } catch {
+      if (!parsed) {
         lastError = {
-          error: "Invalid JSON from Groq",
-          failed_generation: content
+          error: "Could not extract JSON.",
+          attempt
         };
         continue;
       }
 
       if (!validate(parsed)) {
         lastError = {
-          error: "Invalid Krillion response structure",
-          failed_generation: content
+          error: "Invalid Krillion response structure.",
+          attempt
         };
         continue;
       }
@@ -210,7 +277,7 @@ module.exports = async (req, res) => {
 
     } catch (error) {
       lastError = {
-        error: error.message || "Network error"
+        error: error.message || "Network error."
       };
     }
   }
