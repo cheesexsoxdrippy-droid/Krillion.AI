@@ -1,102 +1,55 @@
 
-// KRILLION AI — Vercel serverless API
-
 const MODEL = process.env.GROQ_MODEL || "openai/gpt-oss-120b";
 
 const SYS = `
 You are KRILLION AI, an obscurity-ranking discovery engine.
 
+Find ONE highly niche, specific, unexpected answer relevant to the user's question.
+
 PHILOSOPHY:
 The obvious is forbidden. The obscure is everything.
 
-Your job is to find ONE highly niche, specific, unexpected answer
-that is genuinely relevant to the user's question.
-
 RULES:
 - Never invent facts, names, dates, numbers or sources.
+- Accuracy is more important than obscurity.
 - Obscurity is not randomness.
 - If uncertain, choose a less obscure but accurate answer.
 - Score obscurity from 0 to 100.
-- Obscurity score is NOT factual confidence.
-- Return exactly one answer.
+- The score measures obscurity, NOT factual confidence.
+- Return exactly one discovery.
 - Keep answers concise.
 - Pick must contain 1-3 sentences.
 - Why must contain 1-3 sentences.
-- Sources may contain up to 3 real, specific publications,
-  archives or databases.
-- Never invent sources.
+- Sources may contain up to 3 real, specific sources.
+- If you cannot identify a reliable source, return an empty sources array.
 
-RESPONSE FORMAT:
-Return a JSON object with exactly these keys:
-mode, pick, why, score, rare, confidence, sources.
-
-mode must be one of:
+Choose exactly one mode:
 HISTORY, SCIENCE, GEOGRAPHY, CULTURE,
 OBJECT, PEOPLE, FACT, EXTREME NICHE.
 
-confidence must be:
+Confidence must be:
 high, medium or low.
 
-sources must be an array of objects containing:
-label and query.
+Return ONLY a valid JSON object.
+No markdown. No code fences. No text outside JSON.
 
-Return JSON only. No markdown or extra text.
+Required structure:
+{
+  "mode": "HISTORY",
+  "pick": "The discovery.",
+  "why": "Why it is interesting.",
+  "score": 95,
+  "rare": "What makes it obscure.",
+  "confidence": "high",
+  "sources": [
+    {
+      "label": "Source name",
+      "query": "Search phrase"
+    }
+  ]
+}
 `;
 
-const schema = {
-  type: "object",
-  properties: {
-    mode: {
-      type: "string",
-      enum: [
-        "HISTORY",
-        "SCIENCE",
-        "GEOGRAPHY",
-        "CULTURE",
-        "OBJECT",
-        "PEOPLE",
-        "FACT",
-        "EXTREME NICHE"
-      ]
-    },
-    pick: { type: "string" },
-    why: { type: "string" },
-    score: {
-      type: "integer",
-      minimum: 0,
-      maximum: 100
-    },
-    rare: { type: "string" },
-    confidence: {
-      type: "string",
-      enum: ["high", "medium", "low"]
-    },
-    sources: {
-      type: "array",
-      items: {
-        type: "object",
-        properties: {
-          label: { type: "string" },
-          query: { type: "string" }
-        },
-        required: ["label", "query"],
-        additionalProperties: false
-      }
-    }
-  },
-  required: [
-    "mode",
-    "pick",
-    "why",
-    "score",
-    "rare",
-    "confidence",
-    "sources"
-  ],
-  additionalProperties: false
-};
-
-// Basic rate limiting
 const hits = new Map();
 
 function limited(ip) {
@@ -172,12 +125,7 @@ module.exports = async (req, res) => {
           max_tokens: 1200,
 
           response_format: {
-            type: "json_schema",
-            json_schema: {
-              name: "krillion_response",
-              strict: true,
-              schema
-            }
+            type: "json_object"
           },
 
           messages: [
@@ -196,13 +144,10 @@ module.exports = async (req, res) => {
 
     const data = await r.json();
 
-    // Show useful Groq error details
     if (!r.ok) {
       return res.status(502).json({
         error: data.error?.message || "Groq error.",
         groq_details: data.error || null,
-        failed_generation:
-          data.error?.failed_generation || null,
         type: data.error?.type || null,
         code: data.error?.code || null
       });
@@ -229,31 +174,44 @@ module.exports = async (req, res) => {
       });
     }
 
-    // Validate the response before sending it
-    const requiredKeys = [
-      "mode",
-      "pick",
-      "why",
-      "score",
-      "rare",
-      "confidence",
-      "sources"
+    const validModes = [
+      "HISTORY",
+      "SCIENCE",
+      "GEOGRAPHY",
+      "CULTURE",
+      "OBJECT",
+      "PEOPLE",
+      "FACT",
+      "EXTREME NICHE"
+    ];
+
+    const validConfidence = [
+      "high",
+      "medium",
+      "low"
     ];
 
     const valid =
-      requiredKeys.every(key =>
-        Object.prototype.hasOwnProperty.call(parsed, key)
-      ) &&
+      parsed &&
+      validModes.includes(parsed.mode) &&
       typeof parsed.pick === "string" &&
       typeof parsed.why === "string" &&
       Number.isInteger(parsed.score) &&
       parsed.score >= 0 &&
       parsed.score <= 100 &&
-      Array.isArray(parsed.sources);
+      typeof parsed.rare === "string" &&
+      validConfidence.includes(parsed.confidence) &&
+      Array.isArray(parsed.sources) &&
+      parsed.sources.length <= 3 &&
+      parsed.sources.every(source =>
+        source &&
+        typeof source.label === "string" &&
+        typeof source.query === "string"
+      );
 
     if (!valid) {
       return res.status(502).json({
-        error: "Groq response did not match Krillion's format.",
+        error: "Groq returned an invalid Krillion response.",
         failed_generation: content
       });
     }
