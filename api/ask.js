@@ -1,10 +1,11 @@
 
 const MODEL = process.env.GROQ_MODEL || "openai/gpt-oss-120b";
+const MAX_ATTEMPTS = 3;
 
 const SYS = `
 You are KRILLION AI, an obscurity-ranking discovery engine.
 
-Find ONE highly niche, specific, unexpected answer relevant to the user's question.
+Find ONE highly niche, specific, unexpected answer relevant to the question.
 
 PHILOSOPHY:
 The obvious is forbidden. The obscure is everything.
@@ -15,41 +16,57 @@ RULES:
 - Obscurity is not randomness.
 - If uncertain, choose a less obscure but accurate answer.
 - Score obscurity from 0 to 100.
-- The score measures obscurity, NOT factual confidence.
+- The score measures obscurity, not confidence.
 - Return exactly one discovery.
-- Keep answers concise.
-- Pick must contain 1-3 sentences.
-- Why must contain 1-3 sentences.
-- Sources may contain up to 3 real, specific sources.
-- If you cannot identify a reliable source, return an empty sources array.
+- Pick: 1-3 sentences.
+- Why: 1-3 sentences.
+- Sources: up to 3 real sources.
+- If unsure of sources, return an empty array.
 
 Choose exactly one mode:
 HISTORY, SCIENCE, GEOGRAPHY, CULTURE,
 OBJECT, PEOPLE, FACT, EXTREME NICHE.
 
-Confidence must be:
-high, medium or low.
+Confidence must be high, medium or low.
 
-Return ONLY a valid JSON object.
-No markdown. No code fences. No text outside JSON.
+Return ONLY valid JSON with exactly these keys:
+mode, pick, why, score, rare, confidence, sources.
 
-Required structure:
-{
-  "mode": "HISTORY",
-  "pick": "The discovery.",
-  "why": "Why it is interesting.",
-  "score": 95,
-  "rare": "What makes it obscure.",
-  "confidence": "high",
-  "sources": [
-    {
-      "label": "Source name",
-      "query": "Search phrase"
-    }
-  ]
-}
+Each source must contain label and query.
+No markdown or text outside JSON.
 `;
 
+const validModes = [
+  "HISTORY", "SCIENCE", "GEOGRAPHY", "CULTURE",
+  "OBJECT", "PEOPLE", "FACT", "EXTREME NICHE"
+];
+
+const validConfidence = ["high", "medium", "low"];
+
+function validate(parsed) {
+  return (
+    parsed &&
+    validModes.includes(parsed.mode) &&
+    typeof parsed.pick === "string" &&
+    parsed.pick.length > 0 &&
+    typeof parsed.why === "string" &&
+    parsed.why.length > 0 &&
+    Number.isInteger(parsed.score) &&
+    parsed.score >= 0 &&
+    parsed.score <= 100 &&
+    typeof parsed.rare === "string" &&
+    validConfidence.includes(parsed.confidence) &&
+    Array.isArray(parsed.sources) &&
+    parsed.sources.length <= 3 &&
+    parsed.sources.every(s =>
+      s &&
+      typeof s.label === "string" &&
+      typeof s.query === "string"
+    )
+  );
+}
+
+// Simple in-memory rate limit
 const hits = new Map();
 
 function limited(ip) {
@@ -76,7 +93,7 @@ module.exports = async (req, res) => {
 
   if (!KEY) {
     return res.status(500).json({
-      error: "Server is missing GROQ_API_KEY."
+      error: "Missing GROQ_API_KEY."
     });
   }
 
@@ -101,7 +118,7 @@ module.exports = async (req, res) => {
   }
 
   const q = String(
-    (body && body.question) || ""
+    body?.question || ""
   ).trim().slice(0, 500);
 
   if (!q) {
@@ -110,120 +127,88 @@ module.exports = async (req, res) => {
     });
   }
 
-  try {
-    const r = await fetch(
-      "https://api.groq.com/openai/v1/chat/completions",
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: "Bearer " + KEY
-        },
-        body: JSON.stringify({
-          model: MODEL,
-          temperature: 0.7,
-          max_tokens: 1200,
+  let lastError = "Unknown Groq error.";
 
-          response_format: {
-            type: "json_object"
-          },
-
-          messages: [
-            {
-              role: "system",
-              content: SYS
-            },
-            {
-              role: "user",
-              content: "QUESTION: " + q
-            }
-          ]
-        })
-      }
-    );
-
-    const data = await r.json();
-
-    if (!r.ok) {
-      return res.status(502).json({
-        error: data.error?.message || "Groq error.",
-        groq_details: data.error || null,
-        type: data.error?.type || null,
-        code: data.error?.code || null
-      });
-    }
-
-    const choice = data.choices?.[0];
-    const content = choice?.message?.content;
-
-    if (!content) {
-      return res.status(502).json({
-        error: "Groq returned an empty response.",
-        finish_reason: choice?.finish_reason || null
-      });
-    }
-
-    let parsed;
-
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     try {
-      parsed = JSON.parse(content);
-    } catch {
-      return res.status(502).json({
-        error: "Groq returned invalid JSON.",
-        failed_generation: content
-      });
-    }
-
-    const validModes = [
-      "HISTORY",
-      "SCIENCE",
-      "GEOGRAPHY",
-      "CULTURE",
-      "OBJECT",
-      "PEOPLE",
-      "FACT",
-      "EXTREME NICHE"
-    ];
-
-    const validConfidence = [
-      "high",
-      "medium",
-      "low"
-    ];
-
-    const valid =
-      parsed &&
-      validModes.includes(parsed.mode) &&
-      typeof parsed.pick === "string" &&
-      typeof parsed.why === "string" &&
-      Number.isInteger(parsed.score) &&
-      parsed.score >= 0 &&
-      parsed.score <= 100 &&
-      typeof parsed.rare === "string" &&
-      validConfidence.includes(parsed.confidence) &&
-      Array.isArray(parsed.sources) &&
-      parsed.sources.length <= 3 &&
-      parsed.sources.every(source =>
-        source &&
-        typeof source.label === "string" &&
-        typeof source.query === "string"
+      const r = await fetch(
+        "https://api.groq.com/openai/v1/chat/completions",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: "Bearer " + KEY
+          },
+          body: JSON.stringify({
+            model: MODEL,
+            temperature: 0.7,
+            max_tokens: 1200,
+            response_format: {
+              type: "json_object"
+            },
+            messages: [
+              {
+                role: "system",
+                content: SYS
+              },
+              {
+                role: "user",
+                content:
+                  "Answer this question with one obscure discovery: " + q
+              }
+            ]
+          })
+        }
       );
 
-    if (!valid) {
-      return res.status(502).json({
-        error: "Groq returned an invalid Krillion response.",
-        failed_generation: content
+      const data = await r.json();
+
+      if (!r.ok) {
+        lastError =
+          data.error?.message || "Groq API error.";
+
+        // Retry temporary errors, but not authentication errors
+        if ([400, 401, 403, 404].includes(r.status)) {
+          break;
+        }
+
+        continue;
+      }
+
+      const content =
+        data.choices?.[0]?.message?.content;
+
+      if (!content) {
+        lastError = "Groq returned an empty response.";
+        continue;
+      }
+
+      let parsed;
+
+      try {
+        parsed = JSON.parse(content);
+      } catch {
+        lastError = "Groq returned invalid JSON.";
+        continue;
+      }
+
+      if (!validate(parsed)) {
+        lastError = "Groq returned an invalid Krillion response.";
+        continue;
+      }
+
+      return res.status(200).json({
+        text: JSON.stringify(parsed),
+        attempts: attempt
       });
+
+    } catch (error) {
+      lastError = error.message || "Network error.";
     }
-
-    return res.status(200).json({
-      text: JSON.stringify(parsed)
-    });
-
-  } catch (e) {
-    return res.status(502).json({
-      error: "Could not reach Groq.",
-      details: e.message
-    });
   }
+
+  return res.status(502).json({
+    error: "Discovery failed after " + MAX_ATTEMPTS + " attempts.",
+    details: lastError
+  });
 };
